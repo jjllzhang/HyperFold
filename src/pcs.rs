@@ -18,6 +18,15 @@ use p3_merkle_tree::PrunedMerklePaths;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
+#[path = "beep.rs"]
+pub mod beep;
+
+struct FoldStart<E> {
+    transcript: Transcript,
+    weights: Vec<E>,
+    claim: E,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound(
     serialize = "E: Serialize",
@@ -272,8 +281,21 @@ impl<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>> HyperFoldPcs<F, E
         }
         let id = *hasher.finalize().as_bytes();
         let base = BaseCodeImpl::new(config, &seed)?;
-        let h = LocalMatrix::with_kind(config.r, matrix);
-        let diagonals = DiagonalTables::new(config, &seed);
+        let (h, diagonals) = if matrix == MatrixKind::Fourier {
+            if config.certified || config.backend != crate::params::BaseCodeKind::Rs {
+                return Err(Error::Config("Fourier requires an experimental RS config"));
+            }
+            let zeta = F::fft_root(config.nu()).ok_or(Error::Config("no radix root"))?;
+            (
+                LocalMatrix::fourier(config.r, zeta),
+                DiagonalTables::for_reed_solomon(config)?,
+            )
+        } else {
+            (
+                LocalMatrix::with_kind(config.r, matrix),
+                DiagonalTables::new(config, &seed),
+            )
+        };
         Ok(Self {
             config,
             id,
@@ -316,6 +338,20 @@ impl<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>> HyperFoldPcs<F, E
         Ok((t, z0, gamma))
     }
     pub fn commit(&self, message: Vec<F>) -> Result<(Commitment<E>, CommitData<F>)> {
+        let data = self.commit_oracle(message)?;
+        let (_, z0) = self.commit_prefix(data.root);
+        let y0 = sumcheck::evaluate(&data.message, &z0);
+        Ok((
+            Commitment {
+                parameters_id: self.id,
+                root: data.root,
+                y0,
+            },
+            data,
+        ))
+    }
+
+    fn commit_oracle(&self, message: Vec<F>) -> Result<CommitData<F>> {
         if !self.diagonals.has_forward() {
             return Err(Error::Config("forward diagonals unavailable"));
         }
@@ -331,20 +367,11 @@ impl<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>> HyperFoldPcs<F, E
             self.config.depth(),
         );
         let (root, tree) = merkle_commitment::commit(pi);
-        let (_, z0) = self.commit_prefix(root);
-        let y0 = sumcheck::evaluate(&message, &z0);
-        Ok((
-            Commitment {
-                parameters_id: self.id,
-                root,
-                y0,
-            },
-            CommitData {
-                message,
-                tree,
-                root,
-            },
-        ))
+        Ok(CommitData {
+            message,
+            tree,
+            root,
+        })
     }
     /// Reusable borrowed witness API. Uses the same queried-row recovery as
     /// one-shot opening; the caller retains its original witness and Setup.
@@ -363,7 +390,24 @@ impl<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>> HyperFoldPcs<F, E
         input: ProverInput<'_, F>,
         z: &[E],
         y: E,
+        timings: Option<&mut OpenTimings>,
+    ) -> Result<(Proof<F, E>, Transcript)> {
+        let (t, z0, gamma) = self.eval_prefix(cm, z, y)?;
+        let start = FoldStart {
+            transcript: t,
+            weights: sumcheck::combined_weights(&z0, z, gamma),
+            claim: cm.y0 + gamma * y,
+        };
+        self.open_folds(cm.root, input, start, timings, None)
+    }
+
+    fn open_folds(
+        &self,
+        root: Digest,
+        input: ProverInput<'_, F>,
+        start: FoldStart<E>,
         mut timings: Option<&mut OpenTimings>,
+        mut fingerprints: Option<&mut Vec<beep::Fingerprints<E>>>,
     ) -> Result<(Proof<F, E>, Transcript)> {
         let ProverInput {
             tree: top_tree,
@@ -373,18 +417,20 @@ impl<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>> HyperFoldPcs<F, E
         if !self.diagonals.has_inverse() {
             return Err(Error::Config("inverse diagonals unavailable"));
         }
-        if cm.root != prover_root || witness.values().len() != self.config.k() {
+        if root != prover_root || witness.values().len() != self.config.k() {
             return Err(Error::Proof("prover data mismatch"));
         }
-        let (mut t, z0, gamma) = self.eval_prefix(cm, z, y)?;
+        let FoldStart {
+            transcript: mut t,
+            mut weights,
+            claim: mut running,
+        } = start;
         let config = self.config;
         let d = config.depth();
-        let mut weights = sumcheck::combined_weights(&z0, z, gamma);
         let mut f = Vec::<E>::new();
         let mut trees: Vec<Tree<E>> = Vec::with_capacity(d.saturating_sub(2));
         let mut rounds = Vec::with_capacity(d);
         let mut roots = Vec::with_capacity(d - 1);
-        let mut running = cm.y0 + gamma * y;
         let mut first_dense = None;
         let mut recovered_tree = None;
         for i in (1..=d).rev() {
@@ -393,7 +439,23 @@ impl<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>> HyperFoldPcs<F, E
             let mut alphas = Vec::with_capacity(config.nu());
             for s in 0..config.nu() {
                 let first = i == d && s == 0;
-                let g = if first {
+                let points = fingerprints.is_some().then(|| {
+                    beep::points::<F, E, _>(
+                        &mut t,
+                        b"beep-fold-ood-point",
+                        weights.len().ilog2() as usize - 1,
+                    )
+                });
+                let g = if let Some(points) = &points {
+                    let (g, answers) = if first {
+                        sumcheck::fingerprinted_round(witness.values(), &weights, stride, points)
+                    } else {
+                        sumcheck::fingerprinted_round(&f, &weights, stride, points)
+                    };
+                    t.observe(b"beep-fold-ood-answers", &answers);
+                    fingerprints.as_mut().unwrap().push(answers);
+                    g
+                } else if first {
                     sumcheck::round_values(witness.values(), &weights, stride)
                 } else {
                     sumcheck::round_values(&f, &weights, stride)
@@ -421,6 +483,11 @@ impl<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>> HyperFoldPcs<F, E
                     sumcheck::fold_table_in_place(&mut f, stride, a);
                 }
                 sumcheck::fold_table_in_place(&mut weights, stride, a);
+                if let Some(points) = &points {
+                    let answers = fingerprints.as_ref().unwrap().last().unwrap();
+                    let (scales, carried) = beep::batch::<F, E>(&mut t, a, answers, &mut running);
+                    sumcheck::add_weights(&mut weights, points, &scales, carried);
+                }
                 level.push(g);
                 alphas.push(a);
             }
@@ -540,19 +607,9 @@ impl<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>> HyperFoldPcs<F, E
         y: E,
         proof: &Proof<F, E>,
     ) -> Result<Transcript> {
-        if !self.diagonals.has_inverse() {
-            return Err(Error::Config("inverse diagonals unavailable"));
-        }
+        self.verify_shape(proof)?;
         let config = self.config;
         let d = config.depth();
-        if proof.rounds.len() != d
-            || proof.rounds.iter().any(|r| r.len() != config.nu())
-            || proof.roots.len() != d - 1
-            || proof.inner.len() != d - 1
-            || proof.final_table.len() != config.k0()
-        {
-            return Err(Error::Proof("proof shape"));
-        }
         let (mut t, z0, gamma) = self.eval_prefix(cm, z, y)?;
         let mut running = cm.y0 + gamma * y;
         let mut betas = Vec::with_capacity(d);
@@ -588,10 +645,39 @@ impl<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>> HyperFoldPcs<F, E
         {
             return Err(Error::Proof("terminal sumcheck"));
         }
+        self.verify_queries(cm.root, proof, t, &betas)
+    }
+
+    fn verify_shape(&self, proof: &Proof<F, E>) -> Result<()> {
+        let config = self.config;
+        let d = config.depth();
+        if !self.diagonals.has_inverse() {
+            return Err(Error::Config("inverse diagonals unavailable"));
+        }
+        if proof.rounds.len() != d
+            || proof.rounds.iter().any(|r| r.len() != config.nu())
+            || proof.roots.len() != d - 1
+            || proof.inner.len() != d - 1
+            || proof.final_table.len() != config.k0()
+        {
+            return Err(Error::Proof("proof shape"));
+        }
+        Ok(())
+    }
+
+    fn verify_queries(
+        &self,
+        root: Digest,
+        proof: &Proof<F, E>,
+        mut t: Transcript,
+        betas: &[[E; 8]],
+    ) -> Result<Transcript> {
+        let config = self.config;
+        let d = config.depth();
         let queries = draw_queries(&mut t, config);
         let top_indices = project(&queries, config.n(d - 1));
         merkle_commitment::verify(
-            cm.root,
+            root,
             config.n(d - 1),
             config.r,
             &top_indices,

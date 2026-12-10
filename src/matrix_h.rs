@@ -6,6 +6,8 @@ pub enum MatrixKind {
     #[default]
     Specialized,
     General,
+    /// Radix-r Fourier matrix for an RS code at every recursive level.
+    Fourier,
     #[doc(hidden)]
     Legacy,
 }
@@ -14,6 +16,7 @@ impl MatrixKind {
         match self {
             Self::Specialized => b"specialized-v1",
             Self::General => b"pascal-v1",
+            Self::Fourier => b"rs-fourier-v1",
             Self::Legacy => b"legacy",
         }
     }
@@ -36,6 +39,7 @@ impl<F: Field> LocalMatrix<F> {
     }
     pub fn with_kind(r: usize, kind: MatrixKind) -> Self {
         assert!([2, 4, 8].contains(&r));
+        assert_ne!(kind, MatrixKind::Fourier, "Fourier needs a primitive root");
         let signed: &[i32] = match (kind, r) {
             (MatrixKind::Specialized, 4) => &[1, 2, 1, 1, 1, 3, 2, 3, -1, -1, 1, 2, -2, -3, 1, 3],
             (MatrixKind::Specialized, 8) => &[
@@ -62,16 +66,69 @@ impl<F: Field> LocalMatrix<F> {
         };
         Self { r, matrix, kind }
     }
+    pub(crate) fn fourier(r: usize, root: F) -> Self {
+        let matrix = (0..r)
+            .flat_map(|a| (0..r).map(move |b| root.exp_u64((a * b) as u64)))
+            .collect();
+        Self {
+            r,
+            matrix,
+            kind: MatrixKind::Fourier,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn fourier_transform<T: PrimeCharacteristicRing + Copy>(
+        &self,
+        x: &mut [T; 8],
+        inverse: bool,
+        lift: impl Fn(F) -> T,
+    ) {
+        let bits = self.r.ilog2();
+        for j in 0..self.r {
+            let reversed = j.reverse_bits() >> (usize::BITS - bits);
+            if j < reversed {
+                x.swap(j, reversed);
+            }
+        }
+        for stage in 0..bits {
+            let half = 1 << stage;
+            let step = self.r / (2 * half);
+            for block in x[..self.r].chunks_exact_mut(2 * half) {
+                let (lo, hi) = block.split_at_mut(half);
+                for (j, (a, b)) in lo.iter_mut().zip(hi).enumerate() {
+                    let exponent = if inverse {
+                        (self.r - j * step) % self.r
+                    } else {
+                        j * step
+                    };
+                    let b_scaled = if j == 0 {
+                        *b
+                    } else {
+                        *b * lift(self.matrix[self.r + exponent])
+                    };
+                    let a_old = *a;
+                    *a = a_old + b_scaled;
+                    *b = a_old - b_scaled;
+                }
+            }
+        }
+    }
     pub fn forward<T: Field + Algebra<F>>(&self, x: &mut [T; 8], diag: &[F]) {
         for a in 1..self.r {
             x[a] *= diag[a - 1];
         }
-        self.forward_unscaled(x);
+        if self.kind == MatrixKind::Fourier {
+            self.fourier_transform(x, false, T::from);
+        } else {
+            self.forward_unscaled(x);
+        }
     }
     /// The same circuit serves scalar and SIMD values after diagonal scaling.
     #[inline]
     pub(crate) fn forward_unscaled<T: PrimeCharacteristicRing + Copy>(&self, x: &mut [T; 8]) {
         match (self.kind, self.r) {
+            (MatrixKind::Fourier, _) => unreachable!("Fourier needs lifted twiddles"),
             (MatrixKind::General, _) | (MatrixKind::Legacy, 8) => {
                 pascal_upper(x, self.r, false);
                 pascal_lower(x, self.r, false);
@@ -100,6 +157,14 @@ impl<F: Field> LocalMatrix<F> {
     }
     pub fn unscale_inverse<T: Field + Algebra<F>>(&self, x: &mut [T; 8], diag_inv: &[F]) {
         match (self.kind, self.r) {
+            (MatrixKind::Fourier, _) => {
+                self.fourier_transform(x, true, T::from);
+                for value in &mut x[..self.r] {
+                    for _ in 0..self.r.ilog2() {
+                        *value = value.halve();
+                    }
+                }
+            }
             (MatrixKind::General, _) | (MatrixKind::Legacy, 8) => {
                 pascal_lower(x, self.r, true);
                 pascal_upper(x, self.r, true);

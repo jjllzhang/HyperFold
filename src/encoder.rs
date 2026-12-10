@@ -242,7 +242,11 @@ fn forward_packed<F: Field, T: Field + Algebra<F>>(
     for (a, value) in x.iter_mut().enumerate().take(h.r).skip(1) {
         *value *= T::Packing::from_fn(|lane| T::from(diag[lane * (h.r - 1) + a - 1]));
     }
-    h.forward_unscaled(x);
+    if h.kind == crate::matrix_h::MatrixKind::Fourier {
+        h.fourier_transform(x, false, |value| T::Packing::from_fn(|_| T::from(value)));
+    } else {
+        h.forward_unscaled(x);
+    }
 }
 pub fn beta<E: Field>(alpha: &[E]) -> [E; 8] {
     let r = 1 << alpha.len();

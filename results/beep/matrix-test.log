@@ -1,0 +1,10 @@
+   Compiling hyperfold-pcs v0.1.0 (/home/jyh/qabase/hyperfold-beep)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.44s
+     Running tests/beep.rs (target/debug/deps/beep-8014292921285404)
+
+running 3 tests
+test beep_opening_replay_and_tampering ... ok
+test recursive_fourier_is_mds_rs_in_message_digit_order ... ok
+test beep_matrix_quarter_rate ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
