@@ -256,4 +256,102 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn fingerprints_match_strided_half_tables() {
+        let message: Vec<_> = (0..512).map(|j| F::from_usize(3 * j * j + j + 5)).collect();
+        let weights: Vec<_> = (0..message.len())
+            .map(|j| E::from_usize(7 * j + 1))
+            .collect();
+        let points: [Vec<E>; 4] =
+            core::array::from_fn(|i| (0..8).map(|j| E::from_usize((i + 3) * (j + 2))).collect());
+        for stride in [1, 4, 16, 256] {
+            let (g, values) = fingerprinted_round(&message, &weights, stride, &points);
+            assert_eq!(g, round_values(&message, &weights, stride));
+            for (side, answers) in values.iter().enumerate() {
+                let half: Vec<_> = message
+                    .chunks_exact(2 * stride)
+                    .flat_map(|pair| &pair[side * stride..(side + 1) * stride])
+                    .copied()
+                    .collect();
+                assert_eq!(
+                    *answers,
+                    points.each_ref().map(|point| evaluate(&half, point))
+                );
+            }
+        }
+    }
+}
+
+/// Batched tensor products in the current compacted Boolean coordinate order.
+pub(crate) fn add_weights<E: Field, const M: usize>(
+    weights: &mut [E],
+    points: &[Vec<E>; M],
+    scales: &[E; M],
+    carried_scale: E,
+) {
+    let dim = weights.len().ilog2() as usize;
+    let split = dim / 2;
+    let tensors: [_; M] = core::array::from_fn(|i| {
+        let lo = eq_table(&points[i][..split]);
+        let mut hi = eq_table(&points[i][split..]);
+        hi.iter_mut().for_each(|w| *w *= scales[i]);
+        (lo, hi)
+    });
+    weights
+        .par_chunks_mut(1 << split)
+        .enumerate()
+        .for_each(|(i, row)| {
+            for (j, weight) in row.iter_mut().enumerate() {
+                let extra = tensors.iter().map(|(lo, hi)| lo[j] * hi[i]).sum::<E>();
+                *weight = carried_scale * *weight + extra;
+            }
+        });
+}
+
+/// Compute the quadratic and both half evaluations on each common fingerprint point.
+pub(crate) fn fingerprinted_round<T: Field, E: Field + Algebra<T>, const M: usize>(
+    f: &[T],
+    weights: &[E],
+    stride: usize,
+    points: &[Vec<E>; M],
+) -> ([E; 3], [[E; M]; 2]) {
+    let dim = f.len().ilog2() as usize - 1;
+    let columns = stride.min(1 << (dim / 2));
+    let split = columns.ilog2() as usize;
+    let tensors: [_; M] =
+        core::array::from_fn(|i| (eq_table(&points[i][..split]), eq_table(&points[i][split..])));
+    let rows_per_block = stride / columns;
+    let zero = || ([E::ZERO; 3], [[E::ZERO; M]; 2]);
+    let add = |(a, p): ([E; 3], [[E; M]; 2]), (b, q): ([E; 3], [[E; M]; 2])| {
+        (
+            core::array::from_fn(|i| a[i] + b[i]),
+            core::array::from_fn(|s| core::array::from_fn(|i| p[s][i] + q[s][i])),
+        )
+    };
+    (0..(f.len() / 2 / columns))
+        .into_par_iter()
+        .map(|row| {
+            let start = (row / rows_per_block) * 2 * stride + (row % rows_per_block) * columns;
+            let (mut g, mut values) = zero();
+            for (j, index) in (start..start + columns).enumerate() {
+                let a = f[index];
+                let b = f[index + stride];
+                let wa = weights[index];
+                let wb = weights[index + stride];
+                g[0] += wa * a;
+                g[1] += wb * b;
+                g[2] += (wb.double() - wa) * (b.double() - a);
+                for i in 0..M {
+                    let w = tensors[i].0[j];
+                    values[0][i] += w * a;
+                    values[1][i] += w * b;
+                }
+            }
+            for (i, (_, hi)) in tensors.iter().enumerate() {
+                values[0][i] *= hi[row];
+                values[1][i] *= hi[row];
+            }
+            (g, values)
+        })
+        .reduce(zero, add)
 }

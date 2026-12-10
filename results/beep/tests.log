@@ -1,0 +1,152 @@
+   Compiling crossbeam-utils v0.8.23
+   Compiling either v1.19.0
+   Compiling cfg-if v1.0.5
+   Compiling cpufeatures v0.3.1
+   Compiling rand_core v0.10.1
+   Compiling scopeguard v1.2.0
+   Compiling pin-project-lite v0.2.17
+   Compiling tracing-core v0.1.36
+   Compiling utf8parse v0.2.2
+   Compiling anstyle v1.0.14
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling byteorder v1.5.0
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling clap_lex v1.1.0
+   Compiling strsim v0.11.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling constant_time_eq v0.4.2
+   Compiling arrayvec v0.7.8
+   Compiling serde_core v1.0.229
+   Compiling num-traits v0.2.19
+   Compiling thiserror v2.0.21
+   Compiling lock_api v0.4.14
+   Compiling anstyle-parse v1.0.0
+   Compiling chacha20 v0.10.2
+   Compiling cobs v0.3.0
+   Compiling hash32 v0.2.1
+   Compiling itertools v0.15.0
+   Compiling blake3 v1.8.7
+   Compiling anstream v1.0.0
+   Compiling spin v0.12.3
+   Compiling spin v0.9.9
+   Compiling rand v0.10.3
+   Compiling tracing v0.1.44
+   Compiling clap_builder v4.6.6
+   Compiling crossbeam-epoch v0.9.21
+   Compiling crossbeam-deque v0.8.8
+   Compiling num-integer v0.1.47
+   Compiling rayon-core v1.13.0
+   Compiling num-bigint v0.5.1
+   Compiling rayon v1.12.0
+   Compiling serde v1.0.229
+   Compiling clap v4.6.6
+   Compiling heapless v0.7.17
+   Compiling p3-maybe-rayon v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling postcard v1.1.3
+   Compiling p3-util v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-field v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-matrix v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-symmetric v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-dft v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-mds v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-commit v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon1 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-poseidon2 v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-merkle-tree v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling p3-goldilocks v0.8.0 (https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737)
+   Compiling hyperfold-pcs v0.1.0 (/home/jyh/qabase/hyperfold-beep)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.62s
+     Running unittests src/lib.rs (target/debug/deps/hyperfold_pcs-a01aea2904a95cfa)
+
+running 29 tests
+test base_code::tests::wht_matches_naive_and_roundtrip ... ok
+test field_m127::tests::canonical_codec ... ok
+test encoder::tests::encoding_rejects_mismatched_base_shapes ... ok
+test params::tests::certificates_and_rejections ... ok
+test params::tests::diagonals_nonzero_and_inverse ... ok
+test merkle_commitment::tests::canonical_and_domains ... ok
+test pcs::lifecycle_tests::owning_witness_release_deallocates_and_error_paths_drop_owned_values ... ok
+test matrix_h::tests::circuit_matches_naive_and_roundtrip ... ok
+test transcript::tests::framing_and_state ... ok
+test encoder::tests::depth_zero_encoding_initializes_the_complete_base_codeword ... ok
+test field_m127::tests::extension_inverse_frobenius_and_generators ... ok
+test merkle_commitment::tests::multiproof_ragged_heights_multi_batch ... ok
+test sumcheck::tests::eq_and_evaluation_match_naive ... ok
+test matrix_h::tests::r4_fast_matches_literal_and_arbitrary_inverse_four_types ... ok
+test matrix_h::tests::all_families_match_explicit_matrix_and_inverse ... ok
+test sumcheck::tests::sumcheck_matches_naive_hypercube_and_beta ... ok
+test pcs::lifecycle_tests::opening_only_moves_allocations_and_retains_identical_inverses ... ok
+test encoder::tests::encoding_unwinds_when_fused_or_final_diagonals_are_truncated ... ok
+test field_m127::tests::arithmetic_matches_biguint ... ok
+test base_code::tests::base_codes_matches_naive ... ok
+test encoder::tests::r4_fold_formula_encoding_and_recovered_rows ... ok
+test encoder::tests::encoder_and_fold_match_naive ... ok
+test merkle_commitment::tests::prehashed_matches_native_across_threads ... ok
+test field_m127::tests::canonical_squares_and_inverse_match_independent_reference ... ok
+test encoder::tests::parallel_in_place_butterfly_matches_scalar ... ok
+test matrix_h::tests::all_square_minors_nonzero_both_fields ... ok
+test encoder::tests::recovered_first_rows_match_dense_and_only_queries_are_read ... ok
+test sumcheck::tests::parallel_strided_in_place_matches_reference ... ok
+test encoder::tests::fused_packed_encoding_matches_scalar_layers ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.06s
+
+     Running unittests src/bin/beep_bench.rs (target/debug/deps/beep_bench-6165d79eb1abfcc9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/bench.rs (target/debug/deps/bench-9fddceec9be8ce27)
+
+running 2 tests
+test tests::old_outputs_are_unchanged ... ok
+test tests::selection_and_removed_flags ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/beep.rs (target/debug/deps/beep-8014292921285404)
+
+running 2 tests
+test recursive_fourier_is_mds_rs_in_message_digit_order ... ok
+test beep_opening_replay_and_tampering ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/encoding_checks.rs (target/debug/deps/encoding_checks-10252cba18b28285)
+
+running 4 tests
+test coordinate_checks_all_encoders_and_message_fields ... ok
+test coordinate_checks_larger_base_blocks ... ok
+test m127_systematic_rs_matches_independent_newton_reference ... ok
+test batch_encoding_preserves_message_boundaries_and_remainders has been running for over 60 seconds
+test batch_encoding_preserves_message_boundaries_and_remainders ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 70.65s
+
+     Running tests/pcs.rs (target/debug/deps/pcs-eec7ec6a21561262)
+
+running 11 tests
+test immutable_statement_and_public_parameter_binding ... ok
+test parallel_matches_single_thread ... ok
+test tamper_rejection_and_strict_codec ... ok
+test opening_only_rejects_wrong_binding_and_claim_and_matches_threads ... ok
+test matrix_family_roundtrips_and_parameter_binding ... ok
+test queried_row_pcs_matches_one_four_and_thirty_two_threads ... ok
+test pcs_parameter_matrix_end_to_end_gold_quad_functional_only ... ok
+test golden::one_shot_matches_frozen_native_bytes_and_threads ... ok
+test pcs_parameter_matrix_end_to_end_m127 ... ok
+test pcs_parameter_matrix_end_to_end_gold_cubic ... ok
+test opening_only_owned_witness_matches_reusable_protocol_and_rejects_tampering ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.90s
+
+   Doc-tests hyperfold_pcs
+
+running 3 tests
+test src/pcs.rs - pcs::OpeningOnlyPcs<F,E>::open_once (line 207) - compile fail ... ok
+test src/pcs.rs - pcs::OpeningOnlyPcs (line 177) - compile fail ... ok
+test src/pcs.rs - pcs::OpeningOnlyPcs (line 171) - compile fail ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s

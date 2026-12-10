@@ -169,6 +169,40 @@ impl<F: SampleBase> DiagonalTables<F> {
             .collect();
         Self { levels }
     }
+    pub(crate) fn for_reed_solomon(config: HyperFoldConfig) -> Result<Self> {
+        fn powers<F: SampleBase>(root: F, rows: usize, width: usize) -> Vec<F> {
+            let mut values = vec![F::ZERO; rows * width];
+            const CHUNK_ROWS: usize = 4096;
+            values
+                .par_chunks_mut(CHUNK_ROWS * width)
+                .enumerate()
+                .for_each(|(chunk, values)| {
+                    let mut at = root.exp_u64((chunk * CHUNK_ROWS) as u64);
+                    for row in values.chunks_exact_mut(width) {
+                        let mut power = at;
+                        for dst in row {
+                            *dst = power;
+                            power *= at;
+                        }
+                        at *= root;
+                    }
+                });
+            values
+        }
+        let levels = (1..=config.depth())
+            .map(|i| {
+                let root = F::fft_root(config.n(i).ilog2() as usize)
+                    .ok_or(Error::Config("RS requires compatible roots of unity"))?;
+                let rows = config.n(i - 1);
+                let width = config.r - 1;
+                Ok(DiagonalLevel {
+                    forward: powers(root, rows, width),
+                    inverse: powers(root.inverse(), rows, width),
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self { levels })
+    }
     pub fn has_forward(&self) -> bool {
         self.levels.iter().all(|l| !l.forward.is_empty())
     }

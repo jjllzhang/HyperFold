@@ -1,0 +1,13 @@
+phase,mu,r,sample,mode,order_seed,prover_cpus,verify_cpu
+warmup,20,4,0,hfc-legacy,601,64-95,64
+warmup,20,4,0,full-rs-beep,601,64-95,64
+warmup,20,4,0,hfc-beep,601,64-95,64
+formal,26,4,1,hfc-beep,601,64-95,64
+formal,26,4,1,full-rs-beep,601,64-95,64
+formal,26,4,1,hfc-legacy,601,64-95,64
+formal,26,4,2,hfc-legacy,601,64-95,64
+formal,26,4,2,full-rs-beep,601,64-95,64
+formal,26,4,2,hfc-beep,601,64-95,64
+formal,26,4,3,hfc-beep,601,64-95,64
+formal,26,4,3,full-rs-beep,601,64-95,64
+formal,26,4,3,hfc-legacy,601,64-95,64
