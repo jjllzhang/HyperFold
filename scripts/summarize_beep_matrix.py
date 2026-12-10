@@ -38,6 +38,7 @@ def collect(args, ledger):
         history[key] = row
 
     summaries, trials, checks, missing = [], [], [], []
+    statements = {}
     for case in cases():
         plan = ledger[case]
         old = history[case]
@@ -59,6 +60,9 @@ def collect(args, ledger):
             assert len((path/"commitment.bin").read_bytes()) == int(raw["commitment_bytes"])
             proof = (path/"proof.bin").read_bytes()
             assert len(proof) == int(raw["opening_bytes"])
+            value = (path/"value.bin").read_bytes()
+            statement = (case.field, case.mu, sample)
+            assert statements.setdefault(statement, value) == value, path
             replays = read(path/"verify.csv")
             assert [int(row["repetition"]) for row in replays] == list(range(30))
             trial = dict(phase="warmup" if sample == 0 else "formal", **raw,
@@ -87,27 +91,48 @@ def collect(args, ledger):
             commitment_bytes=round(avg("commitment_bytes")),
             setup_ms=avg("setup_ms"),rss_gib=max(int(row["rss_kib"]) for row in measurements)/(1<<20),
             queries=int(plan["beep_queries"]),total_iop_bits_lower=float(plan["total_iop_bits"]),
-            upstream_queries=int(old["queries"]),upstream_prover_ms=float(old["prover_ms"]),
+            upstream_queries=int(old["queries"]),upstream_commit_ms=float(old["commit_ms"]),
+            upstream_open_ms=float(old["open_ms"]),upstream_prover_ms=float(old["prover_ms"]),
             upstream_verify_ms=float(old["verify_ms"]),upstream_proof_bytes=int(old["proof_bytes"]),
         ))
     return summaries,trials,checks,missing
 
 
 def report(summaries):
+    peak = max(summaries, key=lambda row: row["rss_gib"])
+    prover_ratios = [row["prover_ms"] / row["upstream_prover_ms"] for row in summaries]
+    verify_faster = sum(row["verify_ms"] < row["upstream_verify_ms"] for row in summaries)
     lines = [
         "# HyperFold + BEEP Benchmark Results", "",
         "All 96 configurations use native 4- or 8-way HFC and four MLE OOD points per binary fold.",
         "Both QA and RS are bottom codes. See [BEEP protocol and query accounting](../BEEP-REPORT.md).",
         "", "## Setup and measurements", "",
-        "- AMD EPYC 9754, 32 physical cores and 32 Rayon prover threads per process. Optimized native build.",
+        "- AMD EPYC 9754, 32 physical cores and 32 Rayon prover threads per process. Optimized native build. [Compiler, CPU flags and binary digest](beep-matrix/environment.txt)",
         "- Goldilocks cubic or M127 quadratic challenges, initial and recursive rates 1/2 or 1/4, and the specialized HFC matrices.",
         "- One small warmup per field, bottom code, arity and rate. Three fresh samples through 2²⁶ and one at 2²⁸ and 2³⁰. Large-size rows therefore report single observations.",
-        "- Commit, Open and native Verify are arithmetic means. The native Verify column times the typed API on the same 32-thread pool as the original benchmark. The separate one-core Wire Verify figures include strict decoding and contain 30 hot replays per proof.",
+        f"- {sum(row['samples'] for row in summaries):,} formal proofs and {sum(row['verify_replays'] for row in summaries):,} formal wire verifier replays.",
+        f"- Maximum process peak RSS was {peak['rss_gib']:.2f} GiB for {peak['field']} {peak['bottom']}, r={peak['r']}, rate 1/{peak['c']}, log₂ K={peak['k']}.",
+        "- Commit, Open and native Verify are arithmetic means. They include dispatch to the 32-thread pool. Native Verify times the first typed verification for each proof. The upstream benchmark starts these timers inside its worker pool. The one-core Wire Verify figures include strict decoding and contain 30 hot replays per proof.",
         "- Open measures proof generation. The claimed MLE value has its own timer. Proof size is the arithmetic mean of serialized commitment plus opening bytes. Setup, disk I/O and memory are recorded separately.",
-        "- The comparison columns use the historical upstream CSV and identify it separately. Different process launches and background load can affect latency comparisons.",
+        "- The comparison columns use upstream revision `de2eace`. Different process launches and background load can affect latency comparisons. [Historical upstream CSV](hyperfold.csv)",
         "- Parameters target the interactive IOP plus commitment-binding budget. The ROM compilation and the public-seed model require separate analysis.",
         "",
         "[Parameters](../data/beep-parameters.csv) · [Summary CSV](hyperfold-beep.csv) · [Individual prover runs](beep-matrix/samples.csv) · [Single-core replay samples](beep-matrix/verifier.csv) · [Run order](beep-matrix/execution.csv)",
+        "", "## Differences from the upstream results", "",
+        f"Across the 96 configurations the median prover time was {median(prover_ratios):.3f}× the historical reference. Native Verify was faster in {verify_faster} configurations.", "",
+        "Ranges cover all six sizes, both arities and both bottom codes within each field and rate. Negative values are reductions. The verifier comparison uses the typed API.", "",
+        "| Field | Rate | Queries | Serialized proof | Prover | Native Verify |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for field in FIELDS:
+        for c in INVERSE_RATES:
+            group = [row for row in summaries if row["field"].lower() == field and row["c"] == c]
+            changes = []
+            for metric in ("queries", "proof_bytes", "prover_ms", "verify_ms"):
+                delta = [100 * (row[metric] / row[f"upstream_{metric}"] - 1) for row in group]
+                changes.append(f"{min(delta):+.1f}% to {max(delta):+.1f}%")
+            lines.append(f"| {group[0]['field']} | 1/{c} | {' | '.join(changes)} |")
+    lines += [
         "", "## Results", "",
     ]
     for field,bottom in (("goldilocks","qa"),("goldilocks","rs"),("m127","qa"),("m127","rs")):

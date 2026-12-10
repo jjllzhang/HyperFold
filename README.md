@@ -97,6 +97,38 @@ python3 scripts/plot_results.py --input-dir results --output-dir ../hyperfold-fi
 | Goldilocks | [PNG](figures/hyperfold-goldilocks-c2.png) / [PDF](figures/hyperfold-goldilocks-c2.pdf) | [PNG](figures/hyperfold-goldilocks-c4.png) / [PDF](figures/hyperfold-goldilocks-c4.pdf) |
 | M127 | [PNG](figures/hyperfold-m127-c2.png) / [PDF](figures/hyperfold-m127-c2.pdf) | [PNG](figures/hyperfold-m127-c4.png) / [PDF](figures/hyperfold-m127-c4.pdf) |
 
+## HyperFold + BEEP
+
+The BEEP experiment covers native arities 4 and 8, QA and RS bottom codes, rates
+1/2 and 1/4, Goldilocks and M127, and all six sizes from 2²⁰ through 2³⁰.
+It uses four OOD points per binary fold and a Johnson-radius query calculation.
+
+- [Protocol and paired half-rate experiments](BEEP-REPORT.md)
+- [96 parameter rows](data/beep-parameters.csv)
+- [Benchmark tables](results/hyperfold-beep.md) and [summary CSV](results/hyperfold-beep.csv)
+- [Raw prover samples](results/beep-matrix/samples.csv) and [raw verifier replay samples](results/beep-matrix/verifier.csv)
+
+| Field | Rate 1/2 | Rate 1/4 |
+|---|---|---|
+| Goldilocks | [PNG](figures/beep/hyperfold-beep-goldilocks-c2.png) · [PDF](figures/beep/hyperfold-beep-goldilocks-c2.pdf) | [PNG](figures/beep/hyperfold-beep-goldilocks-c4.png) · [PDF](figures/beep/hyperfold-beep-goldilocks-c4.pdf) |
+| M127 | [PNG](figures/beep/hyperfold-beep-m127-c2.png) · [PDF](figures/beep/hyperfold-beep-m127-c2.pdf) | [PNG](figures/beep/hyperfold-beep-m127-c4.png) · [PDF](figures/beep/hyperfold-beep-m127-c4.pdf) |
+
+```sh
+python3 scripts/beep_queries.py --out results/beep/queries.csv
+RUSTFLAGS="-C target-cpu=native" cargo build --locked --release --bin beep_bench
+cargo test --locked --test beep
+python3 scripts/bench_beep_matrix.py
+python3 scripts/summarize_beep_matrix.py
+python3 -m pip install -r scripts/requirements-plot.txt
+python3 scripts/plot_beep_matrix.py
+```
+
+The runner uses four NUMA groups of 32 physical CPUs by default. Supply
+`--cpu-groups`, `--budget-gib` and `--reserve-gib` for another host.
+It can resume from completed trial CSVs in the same output directory. The
+largest jobs require substantial RAM. The original HyperFold tables remain
+available in the preceding section.
+
 ## License
 
 [MIT](LICENSE)
