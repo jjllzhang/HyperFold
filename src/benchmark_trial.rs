@@ -2,12 +2,12 @@
 use crate::{
     codec,
     matrix_h::MatrixKind,
-    params::HyperFoldConfig,
-    pcs::HyperFoldPcs,
+    params::{BeepConfig, HyperFoldConfig},
+    pcs::{HyperFoldPcs, beep::BeepPcs},
     sampling::{SampleBase, stream},
     sumcheck::evaluate,
 };
-use p3_field::ExtensionField;
+use p3_field::{AlgebraIdentity, ExtensionField};
 use std::time::{Duration, Instant};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 fn ms(duration: Duration) -> f64 {
@@ -70,6 +70,76 @@ pub fn run_trial_with_matrix<F: SampleBase, E: ExtensionField<F>>(
     let commitment_bytes = cm_bytes.len();
     let eval_proof_bytes = proof_bytes.len();
     // Retain the caller's top oracle through verification and serialization.
+    std::hint::black_box(&oracle);
+    let timer = Instant::now();
+    drop(proof_bytes);
+    drop(cm_bytes);
+    drop(proof);
+    drop(oracle);
+    drop(pcs);
+    drop(z);
+    let cleanup = ms(timer.elapsed());
+    Ok(TrialRecord {
+        setup,
+        input,
+        commit,
+        forward_release,
+        open,
+        verify,
+        serialization,
+        cleanup,
+        wall: ms(wall.elapsed()),
+        commitment_bytes,
+        eval_proof_bytes,
+    })
+}
+pub fn run_beep_trial<F: SampleBase, E: ExtensionField<F> + AlgebraIdentity<F>, const FOLD_OOD: usize>(
+    config: BeepConfig,
+) -> Result<TrialRecord> {
+    run_beep_trial_with_matrix::<F, E, FOLD_OOD>(config, MatrixKind::Specialized)
+}
+pub fn run_beep_trial_with_matrix<
+    F: SampleBase,
+    E: ExtensionField<F> + AlgebraIdentity<F>,
+    const FOLD_OOD: usize,
+>(
+    config: BeepConfig,
+    matrix: MatrixKind,
+) -> Result<TrialRecord> {
+    let wall = Instant::now();
+    let timer = Instant::now();
+    let pcs = BeepPcs::<F, E, FOLD_OOD>::setup_with_matrix(config, [42; 32], matrix)?;
+    let setup = ms(timer.elapsed());
+    let timer = Instant::now();
+    let mut rng = stream(&[27; 32], b"benchmark-message", config.base.mu as u64);
+    let message = (0..config.base.k())
+        .map(|_| F::sample(&mut rng))
+        .collect::<Vec<_>>();
+    let mut rng = stream(&[28; 32], b"benchmark-eval-point", config.base.mu as u64);
+    let z = (0..config.base.mu)
+        .map(|_| E::from_basis_coefficients_fn(|_| F::sample(&mut rng)))
+        .collect::<Vec<_>>();
+    let y = evaluate(&message, &z);
+    let input = ms(timer.elapsed());
+    let timer = Instant::now();
+    let (cm, data) = pcs.commit(message)?;
+    let commit = ms(timer.elapsed());
+    let timer = Instant::now();
+    let (oracle, witness) = data.into_parts();
+    let pcs = pcs.into_opening_only()?;
+    let forward_release = ms(timer.elapsed());
+    let timer = Instant::now();
+    let (proof, _) = pcs.open_once(&cm, &oracle, witness, &z, y)?;
+    let open = ms(timer.elapsed());
+    let timer = Instant::now();
+    pcs.verify(&cm, &z, y, &proof)?;
+    let verify = ms(timer.elapsed());
+    let timer = Instant::now();
+    let cm_bytes = codec::encode(&cm)?;
+    let proof_bytes = codec::encode(&proof)?;
+    let serialization = ms(timer.elapsed());
+    let commitment_bytes = cm_bytes.len();
+    let eval_proof_bytes = proof_bytes.len();
     std::hint::black_box(&oracle);
     let timer = Instant::now();
     drop(proof_bytes);

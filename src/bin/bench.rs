@@ -1,14 +1,17 @@
 //! One official lifecycle for every certified field/code/size selection.
 use clap::Parser;
 use hyperfold_pcs::{
-    benchmark_trial::{METRICS, TrialRecord, run_trial_with_matrix},
+    benchmark_trial::{METRICS, TrialRecord, run_beep_trial_with_matrix, run_trial_with_matrix},
     field_m127::{M127Quad, Mersenne127},
     matrix_h::MatrixKind,
-    params::{BaseCodeKind, BaseFieldKind, CERTIFIED_CONFIGS, HyperFoldConfig},
+    params::{
+        BEEP_MCA_CONFIGS, BEEP_MINIMAL_CONFIGS, BaseCodeKind, BaseFieldKind, BeepConfig,
+        CERTIFIED_CONFIGS, HyperFoldConfig,
+    },
     sampling::SampleBase,
 };
 use p3_field::ExtensionField;
-use p3_field::extension::CubicTrinomialExtensionField;
+use p3_field::extension::{BinomialExtensionField, CubicTrinomialExtensionField};
 use p3_goldilocks::Goldilocks;
 use std::{
     fs::{File, OpenOptions},
@@ -20,6 +23,12 @@ const SCHEMA: &str = "hyperfold-pcs-bench-v3";
 #[derive(Parser, Debug)]
 #[command(about = "Run HyperFold PCS benchmarks")]
 struct Args {
+    /// Protocol variant: original MCA HyperFold or HyperFold-BEEP.
+    #[arg(long, default_value = "hyperfold", value_parser = ["hyperfold", "beep"])]
+    protocol: String,
+    /// BEEP parameter profile: smallest viable field (min) or MCA extension fields (mca).
+    #[arg(long, default_value = "min", value_parser = ["min", "mca"])]
+    beep_profile: String,
     /// Local matrix family: specialized circuits or general Pascal matrix.
     #[arg(long, default_value = "specialized", value_parser = ["specialized", "general"])]
     matrix: String,
@@ -65,7 +74,9 @@ fn mus(input: &str) -> Result<Vec<usize>> {
     }
     Ok(v)
 }
-fn configs(args: &Args) -> Result<Vec<HyperFoldConfig>> {
+fn selected_filters(
+    args: &Args,
+) -> Result<(Vec<usize>, Vec<BaseFieldKind>, Vec<BaseCodeKind>)> {
     if args.threads != 32 || args.repetitions == 0 || args.trial_round == 0 {
         return Err("benchmark requires32threads and positive repetitions/trial-round".into());
     }
@@ -91,9 +102,37 @@ fn configs(args: &Args) -> Result<Vec<HyperFoldConfig>> {
     if args.r.iter().any(|r| ![2, 4, 8].contains(r)) || args.c.iter().any(|c| ![2, 4].contains(c)) {
         return Err("r/c must select certified rows".into());
     }
+    Ok((mus, fields, codes))
+}
+fn configs(args: &Args) -> Result<Vec<HyperFoldConfig>> {
+    let (mus, fields, codes) = selected_filters(args)?;
     let selected = CERTIFIED_CONFIGS
         .iter()
         .filter(|c| {
+            fields.contains(&c.base_field)
+                && codes.contains(&c.backend)
+                && mus.contains(&c.mu)
+                && args.r.contains(&c.r)
+                && args.c.contains(&c.c)
+        })
+        .copied()
+        .collect::<Vec<_>>();
+    if selected.is_empty() {
+        return Err("empty configuration selection".into());
+    }
+    Ok(selected)
+}
+fn beep_configs(args: &Args) -> Result<Vec<BeepConfig>> {
+    let (mus, fields, codes) = selected_filters(args)?;
+    let table = if args.beep_profile == "mca" {
+        BEEP_MCA_CONFIGS
+    } else {
+        BEEP_MINIMAL_CONFIGS
+    };
+    let selected = table
+        .iter()
+        .filter(|x| {
+            let c = x.base;
             fields.contains(&c.base_field)
                 && codes.contains(&c.backend)
                 && mus.contains(&c.mu)
@@ -129,7 +168,15 @@ fn identity(c: HyperFoldConfig, args: &Args) -> Vec<String> {
     ]
 }
 const ID: &str = "schema_version,matrix,field,backend,mu,r,c,mu0,depth,extension_degree,queries,threads,trial_round,first_tree_strategy,parameter_lifecycle,witness_lifecycle,setup_per_trial";
+const BEEP_ID: &str = "schema_version,matrix,field,backend,mu,r,c,mu0,depth,extension_degree,queries,threads,trial_round,first_tree_strategy,parameter_lifecycle,witness_lifecycle,setup_per_trial,protocol,beep_profile,fold_ood";
 const PROOF: &str = "commitment_bytes,eval_proof_bytes,proof_size_bytes";
+fn beep_identity(x: BeepConfig, args: &Args) -> Vec<String> {
+    let mut row = identity(x.base, args);
+    row.push("beep".into());
+    row.push(args.beep_profile.clone());
+    row.push(x.fold_ood.to_string());
+    row
+}
 fn proof_cells(r: &TrialRecord) -> Vec<String> {
     vec![
         r.commitment_bytes.to_string(),
@@ -146,11 +193,15 @@ fn fresh(path: &Path, header: &str) -> Result<BufWriter<File>> {
     file.flush()?;
     Ok(file)
 }
-fn outputs(path: &Path) -> Result<BufWriter<File>> {
+fn outputs_with_id(path: &Path, id: &str) -> Result<BufWriter<File>> {
     fresh(
         path,
-        &format!("{ID},repetition,{},{PROOF}", METRICS.join(",")),
+        &format!("{id},repetition,{},{PROOF}", METRICS.join(",")),
     )
+}
+#[cfg(test)]
+fn outputs(path: &Path) -> Result<BufWriter<File>> {
+    outputs_with_id(path, ID)
 }
 fn run<F: SampleBase, E: ExtensionField<F>>(
     c: HyperFoldConfig,
@@ -176,8 +227,66 @@ fn run<F: SampleBase, E: ExtensionField<F>>(
     }
     Ok(())
 }
+fn run_beep(x: BeepConfig, args: &Args, raw: &mut impl Write) -> Result<()> {
+    let matrix = if args.matrix == "general" {
+        MatrixKind::General
+    } else {
+        MatrixKind::Specialized
+    };
+    for repetition in 0..=args.repetitions {
+        let r = match (x.base.base_field, x.base.extension_degree, x.fold_ood) {
+            (BaseFieldKind::Goldilocks, 2, 5) => run_beep_trial_with_matrix::<
+                Goldilocks,
+                BinomialExtensionField<Goldilocks, 2>,
+                5,
+            >(x, matrix)?,
+            (BaseFieldKind::Goldilocks, 3, 4) => run_beep_trial_with_matrix::<
+                Goldilocks,
+                CubicTrinomialExtensionField<Goldilocks>,
+                4,
+            >(x, matrix)?,
+            (BaseFieldKind::M127, 1, 5) => {
+                run_beep_trial_with_matrix::<Mersenne127, Mersenne127, 5>(x, matrix)?
+            }
+            (BaseFieldKind::M127, 2, 4) => {
+                run_beep_trial_with_matrix::<Mersenne127, M127Quad, 4>(x, matrix)?
+            }
+            other => return Err(format!("unsupported BEEP dispatch tuple: {other:?}").into()),
+        };
+        if repetition == 0 {
+            continue;
+        }
+        let mut row = beep_identity(x, args);
+        row.push(repetition.to_string());
+        row.extend(r.metrics().map(|v| format!("{v:.6}")));
+        row.extend(proof_cells(&r));
+        writeln!(raw, "{}", row.join(","))?;
+        raw.flush()?;
+    }
+    Ok(())
+}
 fn main() -> Result<()> {
     let args = Args::parse();
+    if args.protocol == "beep" {
+        let cases = beep_configs(&args)?;
+        if args.list {
+            println!("{BEEP_ID}");
+            for x in cases {
+                println!("{}", beep_identity(x, &args).join(","));
+            }
+            return Ok(());
+        }
+        let mut raw = outputs_with_id(args.output.as_ref().unwrap(), BEEP_ID)?;
+        return rayon::ThreadPoolBuilder::new()
+            .num_threads(args.threads)
+            .build()?
+            .install(|| {
+                for x in cases {
+                    run_beep(x, &args, &mut raw)?;
+                }
+                Ok(())
+            });
+    }
     let cases = configs(&args)?;
     if args.list {
         println!("{ID}");
@@ -186,7 +295,7 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    let mut raw = outputs(args.output.as_ref().unwrap())?;
+    let mut raw = outputs_with_id(args.output.as_ref().unwrap(), ID)?;
     rayon::ThreadPoolBuilder::new()
         .num_threads(args.threads)
         .build()?
@@ -232,6 +341,45 @@ mod tests {
         }
         let args = Args::try_parse_from(["bench", "--list", "--threads", "1"]).unwrap();
         assert!(configs(&args).is_err());
+    }
+    #[test]
+    fn beep_selection_and_profiles() {
+        let min_args =
+            Args::try_parse_from(["bench", "--list", "--protocol", "beep"]).unwrap();
+        assert_eq!(min_args.beep_profile, "min");
+        let min_rows = beep_configs(&min_args).unwrap();
+        assert_eq!(min_rows.len(), 144);
+        assert_eq!(
+            min_rows
+                .iter()
+                .filter(|x| x.base.base_field == BaseFieldKind::Goldilocks && x.fold_ood == 5)
+                .count(),
+            61
+        );
+        assert_eq!(
+            min_rows
+                .iter()
+                .filter(|x| x.base.base_field == BaseFieldKind::M127 && x.fold_ood == 5)
+                .count(),
+            54
+        );
+        let mca_args = Args::try_parse_from([
+            "bench",
+            "--list",
+            "--protocol",
+            "beep",
+            "--beep-profile",
+            "mca",
+        ])
+        .unwrap();
+        let mca_rows = beep_configs(&mca_args).unwrap();
+        assert_eq!(mca_rows.len(), 144);
+        assert!(mca_rows.iter().all(|x| x.fold_ood == 4));
+        assert!(Args::try_parse_from(["bench", "--list", "--protocol", "invalid"]).is_err());
+        assert!(
+            Args::try_parse_from(["bench", "--list", "--protocol", "beep", "--beep-profile", "bad"])
+                .is_err()
+        );
     }
     #[test]
     fn old_outputs_are_unchanged() {
