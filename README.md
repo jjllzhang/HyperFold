@@ -97,6 +97,40 @@ python3 scripts/plot_results.py --input-dir results --output-dir ../hyperfold-fi
 | Goldilocks | [PNG](figures/hyperfold-goldilocks-c2.png) / [PDF](figures/hyperfold-goldilocks-c2.pdf) | [PNG](figures/hyperfold-goldilocks-c4.png) / [PDF](figures/hyperfold-goldilocks-c4.pdf) |
 | M127 | [PNG](figures/hyperfold-m127-c2.png) / [PDF](figures/hyperfold-m127-c2.pdf) | [PNG](figures/hyperfold-m127-c4.png) / [PDF](figures/hyperfold-m127-c4.pdf) |
 
+## HyperFold-BEEP
+
+The repository also includes HyperFold-BEEP (`hyperfold_pcs::pcs::beep::{BeepPcs, OpeningOnlyBeepPcs}`), implementing the Appendix B binary BEEP reduction inside each `r`-ary HyperFold level over the existing HFC code chain (with `h_com = 2` commitment OOD evaluations and const-generic `FOLD_OOD`).
+
+Certified interactive total-sum 100-bit parameter tables (`data/beep-parameters.csv` and `src/beep_params.rs`) are generated from `data/{goldilocks,m127}-parameters.csv` with exact rational arithmetic:
+
+- **`min` (`BeepProfile::MinimalField`, default for BEEP)**: Lexicographically minimizes challenge extension degree first (Goldilocks `F_p^2` then `F_p^3`; M127 `F_p` then `F_p^2`), then minimizes `h_fold >= 4` (giving 61 Goldilocks `F_p^2 / h_fold=5`, 11 Goldilocks `F_p^3 / h_fold=4`, 54 M127 `F_p / h_fold=5`, and 18 M127 `F_p^2 / h_fold=4` rows).
+- **`mca` (`BeepProfile::McaField`)**: Uses the non-BEEP MCA challenge extension fields (Goldilocks `F_p^3`, M127 `F_p^2`) with `h_fold = 4` across all 144 rows.
+
+```sh
+# Regenerate or verify BEEP parameter tables
+python3 scripts/generate_beep_params.py --check
+
+# List or benchmark HyperFold-BEEP via the shared bench CLI
+target/release/bench --list --protocol beep --beep-profile min
+python3 scripts/benchmark_pcs.py \
+  --protocol beep --beep-profile min \
+  --fields goldilocks --backends rs --mu 20 --r 8 --c 2 \
+  --output-dir ../hyperfold-results
+
+# Regenerate BEEP plots
+python3 scripts/plot_results.py --input-dir results/beep --output-dir figures/beep
+```
+
+Recorded 32-thread minimal-field HyperFold-BEEP results (`results/beep/`, [summary CSV](results/hyperfold-beep.csv), [summary table](results/hyperfold-beep.md)):
+
+- [Goldilocks QA](results/beep/goldilocks-qa.csv) / [Goldilocks RS](results/beep/goldilocks-rs.csv)
+- [M127 QA](results/beep/m127-qa.csv) / [M127 RS](results/beep/m127-rs.csv)
+
+| Field | `c=2` | `c=4` |
+|---|---|---|
+| Goldilocks | [PNG](figures/beep/hyperfold-goldilocks-c2.png) / [PDF](figures/beep/hyperfold-goldilocks-c2.pdf) | [PNG](figures/beep/hyperfold-goldilocks-c4.png) / [PDF](figures/beep/hyperfold-goldilocks-c4.pdf) |
+| M127 | [PNG](figures/beep/hyperfold-m127-c2.png) / [PDF](figures/beep/hyperfold-m127-c2.pdf) | [PNG](figures/beep/hyperfold-m127-c4.png) / [PDF](figures/beep/hyperfold-m127-c4.pdf) |
+
 ## License
 
 [MIT](LICENSE)
