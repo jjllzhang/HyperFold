@@ -40,6 +40,9 @@ def result_path(root, job):
     field, code = job["field"].lower(), job["backend"].lower()
     if field not in ("goldilocks", "m127") or code not in ("qa", "rs"):
         raise ValueError("unknown field/code in benchmark selection")
+    if job.get("protocol", "hyperfold") == "beep":
+        profile = job.get("beep_profile", "min")
+        root = root / ("beep" if profile == "min" else "beep-mca")
     if job.get("matrix", "specialized") == "general":
         root = root / "general"
     return root / f"{field}-{code}.csv"
@@ -203,11 +206,15 @@ def execute(args, root, archive):
             build_provenance="binary SHA recorded; source-to-build provenance not automatically verified",
         )
         (root / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    protocol = getattr(args, "protocol", "hyperfold")
+    beep_profile = getattr(args, "beep_profile", "min")
     selection = [
         "--threads", "32", "--fields", args.fields, "--backends", args.backends,
         "--mu", args.mu, "--r", args.r, "--c", args.c,
         "--matrix", args.matrix,
     ]
+    if protocol == "beep":
+        selection.extend(["--protocol", "beep", "--beep-profile", beep_profile])
     code = run_process([str(binary), "--list", *selection], root=root,
                        archive=archive, prefix="selection", stdout_name="selection.csv")
     if code != 0:
@@ -233,6 +240,8 @@ def execute(args, root, archive):
                 "--trial-round", str(round_number),
                 "--repetitions", str(args.repetitions), "--output", str(output),
             ]
+            if protocol == "beep":
+                command.extend(["--protocol", "beep", "--beep-profile", beep_profile])
             code = run_process(command, root=root, archive=archive, prefix=prefix)
             if code != 0:
                 print(f"benchmark failed: {path.name} {config_key(job)}, "
@@ -282,6 +291,8 @@ def main():
         "--raw-dir", type=Path,
         help="new, previously absent directory retaining copied binary, samples and logs",
     )
+    parser.add_argument("--protocol", choices=["hyperfold", "beep"], default="hyperfold")
+    parser.add_argument("--beep-profile", choices=["min", "mca"], default="min")
     parser.add_argument("--matrix", choices=["specialized", "general"], default="specialized")
     parser.add_argument("--fields", default="goldilocks,m127")
     parser.add_argument("--backends", default="qa,rs")

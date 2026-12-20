@@ -32,11 +32,12 @@ listing='--list' in argv
 if listing: argv.remove('--list')
 a=dict(zip(argv[::2],argv[1::2]))
 if listing:
- print('schema_version,matrix,field,backend,mu,r,c')
+ print('schema_version,matrix,field,backend,mu,r,c' + (',protocol,beep_profile' if a.get('--protocol') == 'beep' else ''))
  for field in ['Goldilocks','M127']:
   for code in ['Qa','Rs']:
    if field.lower() in a['--fields'].split(',') and code.lower() in a['--backends'].split(','):
-    print('hyperfold-pcs-bench-v3,'+a['--matrix']+','+field+','+code+',20,2,4')
+    suffix = ',beep,' + a['--beep-profile'] if a.get('--protocol') == 'beep' else ''
+    print('hyperfold-pcs-bench-v3,'+a['--matrix']+','+field+','+code+',20,2,4'+suffix)
  sys.exit(0)
 count=pathlib.Path(os.environ['HF_TEST_COUNTER'])
 n=int(count.read_text())+1 if count.exists() else 1
@@ -128,6 +129,25 @@ sys.exit(7 if fail else 0)
         self.assertEqual(self.run_quiet(matrix="general", fields="m127", backends="qa"), 0)
         self.assertTrue((self.output / "general/m127-qa.csv").exists())
         self.assertFalse((self.output / "m127-qa.csv").exists())
+
+    def test_beep_profiles_route_results_separately(self):
+        self.assertEqual(
+            self.run_quiet(protocol="beep", beep_profile="min", fields="m127", backends="qa"),
+            0,
+        )
+        self.assertTrue((self.output / "beep/m127-qa.csv").exists())
+        self.assertFalse((self.output / "m127-qa.csv").exists())
+        self.assertEqual(
+            self.run_quiet(
+                protocol="beep",
+                beep_profile="mca",
+                matrix="general",
+                fields="goldilocks",
+                backends="rs",
+            ),
+            0,
+        )
+        self.assertTrue((self.output / "beep-mca/general/goldilocks-rs.csv").exists())
 
     def test_existing_rows_are_read_and_unselected_values_preserved(self):
         untouched = self.row(mu=22, commit="100.000000123")

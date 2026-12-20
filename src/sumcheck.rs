@@ -148,6 +148,122 @@ pub fn final_weighted_sum<E: Field>(
         .map(|(j, &f)| f * (a[j] * h0 + b[j] * h1))
         .sum()
 }
+fn eq_table_serial<E: Field>(z: &[E]) -> Vec<E> {
+    let mut table = vec![E::ZERO; 1 << z.len()];
+    table[0] = E::ONE;
+    let mut n = 1;
+    for &x in z {
+        let (lo, rest) = table.split_at_mut(n);
+        let hi = &mut rest[..n];
+        for (a, b) in lo.iter_mut().zip(hi.iter_mut()) {
+            let v = *a;
+            *a = v * (E::ONE - x);
+            *b = v * x;
+        }
+        n *= 2;
+    }
+    table
+}
+fn eq_table_auto<E: Field>(z: &[E]) -> Vec<E> {
+    if z.len() <= 8 {
+        eq_table_serial(z)
+    } else {
+        eq_table(z)
+    }
+}
+/// Serial multilinear evaluation for short verifier tables, avoiding Rayon overhead.
+pub(crate) fn evaluate_serial<T: Field, E: Field + Algebra<T>>(msg: &[T], z: &[E]) -> E {
+    assert_eq!(msg.len(), 1 << z.len());
+    let split = z.len() / 2;
+    let low = eq_table_serial(&z[..split]);
+    let high = eq_table_serial(&z[split..]);
+    msg.chunks_exact(low.len())
+        .zip(&high)
+        .map(|(m, &h)| m.iter().zip(&low).map(|(&f, &w)| w * f).sum::<E>() * h)
+        .sum()
+}
+/// Batched tensor products in the current compacted Boolean coordinate order.
+pub(crate) fn add_weights<E: Field, const M: usize>(
+    weights: &mut [E],
+    points: &[Vec<E>; M],
+    scales: &[E; M],
+    carried_scale: E,
+) {
+    assert!(weights.len().is_power_of_two());
+    let dim = weights.len().ilog2() as usize;
+    assert!(points.iter().all(|p| p.len() == dim));
+    let split = dim / 2;
+    let tensors: [_; M] = core::array::from_fn(|i| {
+        let lo = eq_table_auto(&points[i][..split]);
+        let mut hi = eq_table_auto(&points[i][split..]);
+        hi.iter_mut().for_each(|w| *w *= scales[i]);
+        (lo, hi)
+    });
+    weights
+        .par_chunks_mut(1 << split)
+        .enumerate()
+        .for_each(|(i, row)| {
+            for (j, weight) in row.iter_mut().enumerate() {
+                let extra = tensors.iter().map(|(lo, hi)| lo[j] * hi[i]).sum::<E>();
+                *weight = carried_scale * *weight + extra;
+            }
+        });
+}
+/// Compute the quadratic sumcheck polynomial and both half evaluations on each fingerprint point.
+pub(crate) fn fingerprinted_round<T: Field, E: Field + Algebra<T>, const M: usize>(
+    f: &[T],
+    weights: &[E],
+    stride: usize,
+    points: &[Vec<E>; M],
+) -> ([E; 3], [[E; M]; 2]) {
+    assert_eq!(f.len(), weights.len());
+    assert!(f.len().is_power_of_two() && f.len() >= 2);
+    assert!(stride.is_power_of_two() && f.len().is_multiple_of(2 * stride));
+    let dim = f.len().ilog2() as usize - 1;
+    assert!(points.iter().all(|p| p.len() == dim));
+    let columns = stride.min(1 << (dim / 2));
+    let split = columns.ilog2() as usize;
+    let tensors: [_; M] = core::array::from_fn(|i| {
+        (
+            eq_table_auto(&points[i][..split]),
+            eq_table_auto(&points[i][split..]),
+        )
+    });
+    let rows_per_block = stride / columns;
+    let zero = || ([E::ZERO; 3], [[E::ZERO; M]; 2]);
+    let add = |(a, p): ([E; 3], [[E; M]; 2]), (b, q): ([E; 3], [[E; M]; 2])| {
+        (
+            core::array::from_fn(|i| a[i] + b[i]),
+            core::array::from_fn(|s| core::array::from_fn(|i| p[s][i] + q[s][i])),
+        )
+    };
+    (0..(f.len() / 2 / columns))
+        .into_par_iter()
+        .map(|row| {
+            let start = (row / rows_per_block) * 2 * stride + (row % rows_per_block) * columns;
+            let (mut g, mut values) = zero();
+            for (j, index) in (start..start + columns).enumerate() {
+                let a = f[index];
+                let b = f[index + stride];
+                let wa = weights[index];
+                let wb = weights[index + stride];
+                g[0] += wa * a;
+                g[1] += wb * b;
+                g[2] += (wb.double() - wa) * (b.double() - a);
+                for i in 0..M {
+                    let w = tensors[i].0[j];
+                    values[0][i] += w * a;
+                    values[1][i] += w * b;
+                }
+            }
+            for (i, (_, hi)) in tensors.iter().enumerate() {
+                values[0][i] *= hi[row];
+                values[1][i] *= hi[row];
+            }
+            (g, values)
+        })
+        .reduce(zero, add)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +371,81 @@ mod tests {
                 assert_eq!(f[j], expect);
             }
         }
+    }
+    #[test]
+    fn evaluate_serial_matches_evaluate() {
+        for dim in 0..=8 {
+            let msg: Vec<F> = (0..(1 << dim)).map(|j| F::from_usize(j * j + 3)).collect();
+            let point: Vec<E> = (0..dim).map(|j| E::from_usize(j + 7)).collect();
+            assert_eq!(evaluate_serial(&msg, &point), evaluate(&msg, &point));
+        }
+    }
+    #[test]
+    fn add_weights_matches_naive() {
+        fn check<const M: usize>() {
+            let dim = 6;
+            let base: Vec<E> = (0..(1 << dim)).map(|j| E::from_usize(j * 3 + 1)).collect();
+            let points: [Vec<E>; M] = core::array::from_fn(|i| {
+                (0..dim).map(|j| E::from_usize((i + 2) * (j + 5))).collect()
+            });
+            let scales: [E; M] = core::array::from_fn(|i| E::from_usize(i * 11 + 3));
+            for carried in [E::ZERO, E::from_usize(19)] {
+                let mut actual = base.clone();
+                add_weights(&mut actual, &points, &scales, carried);
+                let tables: [Vec<E>; M] = core::array::from_fn(|i| eq_table(&points[i]));
+                for (j, &value) in actual.iter().enumerate() {
+                    let expected = carried * base[j]
+                        + (0..M).map(|i| scales[i] * tables[i][j]).sum::<E>();
+                    assert_eq!(value, expected);
+                }
+            }
+        }
+        check::<3>();
+        check::<4>();
+        check::<5>();
+    }
+    #[test]
+    fn fingerprints_match_strided_half_tables() {
+        fn check<const M: usize>(len: usize, strides: &[usize]) {
+            let message: Vec<_> = (0..len)
+                .map(|j| F::from_usize(3 * j * j + j + 5))
+                .collect();
+            let weights: Vec<_> = (0..message.len())
+                .map(|j| E::from_usize(7 * j + 1))
+                .collect();
+            let dim = len.ilog2() as usize - 1;
+            let points: [Vec<E>; M] = core::array::from_fn(|i| {
+                (0..dim).map(|j| E::from_usize((i + 3) * (j + 2))).collect()
+            });
+            for &stride in strides {
+                for threads in [1, 4, 32] {
+                    rayon::ThreadPoolBuilder::new()
+                        .num_threads(threads)
+                        .build()
+                        .unwrap()
+                        .install(|| {
+                            let (g, values) =
+                                fingerprinted_round(&message, &weights, stride, &points);
+                            assert_eq!(g, round_values(&message, &weights, stride));
+                            for (side, answers) in values.iter().enumerate() {
+                                let half: Vec<_> = message
+                                    .chunks_exact(2 * stride)
+                                    .flat_map(|pair| &pair[side * stride..(side + 1) * stride])
+                                    .copied()
+                                    .collect();
+                                assert_eq!(
+                                    *answers,
+                                    points.each_ref().map(|point| evaluate(&half, point))
+                                );
+                            }
+                        });
+                }
+            }
+        }
+        check::<4>(512, &[1, 4, 16, 256]);
+        check::<5>(512, &[1, 4, 16, 256]);
+        // Boundary mu0 = 1 (single-step folding with length 4, stride 2).
+        check::<4>(4, &[1, 2]);
+        check::<5>(4, &[1, 2]);
     }
 }
