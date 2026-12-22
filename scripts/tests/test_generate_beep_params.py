@@ -1,14 +1,19 @@
 """Unit tests for exact HyperFold-BEEP parameter generation."""
 
 import csv
+import sys
 import unittest
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
 import generate_beep_params as gen
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class BeepParamTests(unittest.TestCase):

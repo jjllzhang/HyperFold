@@ -319,6 +319,8 @@ mod tests {
     fn selection_and_removed_flags() {
         let args = Args::try_parse_from(["bench", "--list"]).unwrap();
         assert_eq!(configs(&args).unwrap().len(), 144);
+        assert_eq!(args.repetitions, 3);
+        assert_eq!(args.trial_round, 1);
         assert_eq!(args.matrix, "specialized");
         assert_eq!(
             Args::try_parse_from(["bench", "--list", "--matrix", "general"])
@@ -347,8 +349,21 @@ mod tests {
         let min_args =
             Args::try_parse_from(["bench", "--list", "--protocol", "beep"]).unwrap();
         assert_eq!(min_args.beep_profile, "min");
+        assert_eq!(min_args.repetitions, 3);
+        assert_eq!(min_args.trial_round, 1);
         let min_rows = beep_configs(&min_args).unwrap();
         assert_eq!(min_rows.len(), 144);
+        let large_mu_args = Args::try_parse_from([
+            "bench",
+            "--list",
+            "--protocol",
+            "beep",
+            "--mu",
+            "28,30",
+        ])
+        .unwrap();
+        assert_eq!(large_mu_args.repetitions, 3);
+        assert_eq!(beep_configs(&large_mu_args).unwrap().len(), 48);
         assert_eq!(
             min_rows
                 .iter()

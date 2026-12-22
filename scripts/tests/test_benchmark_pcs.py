@@ -14,6 +14,11 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
 import benchmark_pcs as bench
 
 
@@ -75,7 +80,7 @@ sys.exit(7 if fail else 0)
             mu="20",
             r="2",
             c="4",
-            repetitions=2,
+            repetitions=3,
             rounds=1,
             continue_on_failure=False,
             role="protocol_performance",
@@ -120,9 +125,9 @@ sys.exit(7 if fail else 0)
             )
             rows = bench.read_csv(path)
             self.assertEqual(len(rows), 1)
-            self.assertEqual(rows[0]["commit_ms"], "2.000000000")
-            self.assertEqual(rows[0]["open_ms"], "102.000000000")
-            self.assertEqual(rows[0]["verify_ms"], "202.000000000")
+            self.assertEqual(rows[0]["commit_ms"], "3.000000000")
+            self.assertEqual(rows[0]["open_ms"], "103.000000000")
+            self.assertEqual(rows[0]["verify_ms"], "203.000000000")
             self.assertEqual(rows[0]["proof_bytes"], "12")
 
     def test_general_results_are_separate(self):
@@ -157,7 +162,7 @@ sys.exit(7 if fail else 0)
         self.assertEqual(self.run_quiet(fields="m127", backends="qa"), 0)
         result = bench.read_csv(path)
         self.assertEqual([r["mu"] for r in result], ["20", "22"])
-        self.assertEqual(result[0]["commit_ms"], "2.000000000")
+        self.assertEqual(result[0]["commit_ms"], "3.000000000")
         self.assertEqual(result[1], untouched)
         self.assertEqual(other.read_bytes(), other_bytes)
 
@@ -165,8 +170,8 @@ sys.exit(7 if fail else 0)
         path = self.seed()
         self.assertEqual(self.run_quiet(fields="m127", backends="qa", rounds=2), 0)
         result = bench.read_csv(path)[0]
-        self.assertEqual(result["commit_ms"], "7.000000000")  # mean(1,3,11,13)
-        self.assertEqual(result["open_ms"], "107.000000000")
+        self.assertEqual(result["commit_ms"], "8.000000000")  # mean(1,3,5,11,13,15)
+        self.assertEqual(result["open_ms"], "108.000000000")
 
     def test_later_round_failure_preserves_entire_old_file(self):
         path = self.seed(rows=[self.row(), self.row(mu=22)])
@@ -188,7 +193,7 @@ sys.exit(7 if fail else 0)
         before = second.read_bytes()
         os.environ["HF_TEST_FAIL_AT"] = "4"
         self.assertEqual(self.run_quiet(rounds=2), 1)
-        self.assertEqual(bench.read_csv(first)[0]["commit_ms"], "7.000000000")
+        self.assertEqual(bench.read_csv(first)[0]["commit_ms"], "8.000000000")
         self.assertEqual(second.read_bytes(), before)
         self.assertFalse((self.output / "m127-qa.csv").exists())
 
@@ -200,7 +205,7 @@ sys.exit(7 if fail else 0)
         self.assertEqual(path.read_bytes(), before)
         for name in ["goldilocks-rs.csv", "m127-qa.csv", "m127-rs.csv"]:
             self.assertEqual(
-                bench.read_csv(self.output / name)[0]["commit_ms"], "7.000000000"
+                bench.read_csv(self.output / name)[0]["commit_ms"], "8.000000000"
             )
 
     def test_incomplete_success_exit_and_interrupt_do_not_update(self):
@@ -327,7 +332,7 @@ sys.exit(7 if fail else 0)
         self.assertTrue(all(e["returncode"] == 0 for e in ends))
         for index in range(4):
             prefix = f"case-{index}-round-1"
-            self.assertEqual(len(bench.read_csv(root / (prefix + ".raw.csv"))), 2)
+            self.assertEqual(len(bench.read_csv(root / (prefix + ".raw.csv"))), 3)
             self.assertFalse((root / (prefix + ".csv")).exists())
             self.assertTrue((root / (prefix + ".stdout.log")).exists())
             self.assertTrue((root / (prefix + ".stderr.log")).exists())
@@ -413,7 +418,7 @@ sys.exit(7 if fail else 0)
             return proc
         with mock.patch.object(bench.subprocess, "Popen", side_effect=launch):
             self.assertEqual(self.run_quiet(fields="m127", backends="qa", raw_dir=root), 1)
-        self.assertEqual(len(bench.read_csv(root / "case-0-round-1.raw.csv")), 2)
+        self.assertEqual(len(bench.read_csv(root / "case-0-round-1.raw.csv")), 3)
         events = self.events(root)
         self.assertTrue(any(e["event"] == "process_end" and e["returncode"] is None for e in events))
         self.assertFalse(any(e["event"] == "case_validated" for e in events))
@@ -496,7 +501,57 @@ sys.exit(7 if fail else 0)
         raw = self.root / "archive/case-0-round-1.raw.csv"
         job = dict(schema_version=bench.SCHEMA, matrix="specialized", field="M127", backend="Qa", mu="20",r="2",c="4",threads="32")
         with self.assertRaisesRegex(ValueError, "threads"):
-            bench.read_round(raw, job, 1, 2)
+            bench.read_round(raw, job, 1, 3)
+
+    def test_protocol_performance_requires_unified_three_repetitions(self):
+        path = self.seed()
+        before = path.read_bytes()
+        for bad in (0, 1, 2, 4):
+            raw_dir = self.root / f"bad-reps-{bad}"
+            with self.subTest(repetitions=bad):
+                with self.assertRaisesRegex(ValueError, "repetitions"):
+                    self.run_quiet(
+                        protocol="beep",
+                        beep_profile="min",
+                        fields="m127",
+                        backends="qa",
+                        mu="28,30",
+                        repetitions=bad,
+                        raw_dir=raw_dir,
+                    )
+                self.assertFalse(raw_dir.exists())
+                self.assertEqual(path.read_bytes(), before)
+        for role in ("functional_smoke", "synthetic_test"):
+            self.assertEqual(
+                self.run_quiet(
+                    protocol="beep",
+                    beep_profile="min",
+                    fields="m127",
+                    backends="qa",
+                    repetitions=1,
+                    role=role,
+                ),
+                0,
+            )
+            self.assertEqual(path.read_bytes(), before)
+        cli = subprocess.run(
+            [
+                sys.executable,
+                str(Path(bench.__file__).resolve()),
+                "--protocol",
+                "beep",
+                "--beep-profile",
+                "min",
+                "--mu",
+                "28,30",
+                "--repetitions",
+                "1",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(cli.returncode, 0)
+        self.assertIn("repetitions=3", cli.stderr)
 
 
 if __name__ == "__main__":

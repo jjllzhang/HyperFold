@@ -16,7 +16,7 @@ Supported configurations:
 | `src/` | Core protocol (`pcs.rs`, `encoder.rs`, `base_code.rs`, `matrix_h.rs`, `sumcheck.rs`, `merkle_commitment.rs`, `field_m127.rs`, `params.rs`) and the `bench` CLI |
 | `tests/` | PCS correctness and regression tests |
 | `data/` | Parameter certificates (`*.csv`) and [readable parameter summary](data/parameter-profiles.md) |
-| `scripts/` | Optional Plonky3 setup, parameter scripts, benchmark runner, and plotting |
+| `scripts/` | Benchmark runner, BEEP parameter generator, and plotting |
 | `results/` | Recorded 32-thread benchmark CSVs |
 | `figures/` | Performance plots generated from `results/` |
 
@@ -36,8 +36,6 @@ RUSTFLAGS="-C target-cpu=native" cargo test --release -- --test-threads=1
 Native x86-64 builds with AVX-512F/DQ/VL/IFMA use four-lane M127 packing; other targets use scalar M127 arithmetic.
 
 Encoding writes into uninitialized output buffers in parallel, using a small reusable base-block scratch instead of clearing each full buffer. Base encoding is fused with the bottom encoding layers in subtrees of up to 512 KiB. Smaller inputs use smaller subtrees to keep enough parallel tasks for work stealing. The final layer writes the public row layout separately.
-
-To use a clean local Plonky3 checkout at the pinned revision instead, run `python3 scripts/configure_plonky3.py /path/to/Plonky3`. This changes `Cargo.toml` to use local paths; Cargo will update the lockfile on the next build.
 
 ## Benchmarks
 
@@ -111,6 +109,7 @@ Certified interactive total-sum 100-bit parameter tables (`data/beep-parameters.
 python3 scripts/generate_beep_params.py --check
 
 # List or benchmark HyperFold-BEEP via the shared bench CLI
+# (protocol_performance enforces 1 warmup + 3 formal repetitions, arithmetic mean, for all mu)
 target/release/bench --list --protocol beep --beep-profile min
 python3 scripts/benchmark_pcs.py \
   --protocol beep --beep-profile min \
