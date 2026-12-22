@@ -21,6 +21,8 @@ import tempfile
 SCHEMA = "hyperfold-pcs-bench-v3"  # Internal Rust CLI input, not the result table.
 COLUMNS = ["mu", "r", "c", "commit_ms", "open_ms", "verify_ms", "proof_bytes"]
 METRICS = COLUMNS[3:6]
+WARMUPS_PER_PROCESS = 1
+FORMAL_REPETITIONS = 3
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -201,7 +203,9 @@ def execute(args, root, archive):
             physical_cores=[dict(socket=socket, core=core, cpu=cpu)
                             for (socket, core), cpu in physical.items() if cpu in selected],
             output_dir=str(args.output_dir.resolve()), role=args.role,
-            rounds=args.rounds, repetitions=args.repetitions, warmups_per_process=1,
+            rounds=args.rounds,
+            repetitions=args.repetitions,
+            warmups_per_process=WARMUPS_PER_PROCESS,
             memory=memory_snapshot(),
             build_provenance="binary SHA recorded; source-to-build provenance not automatically verified",
         )
@@ -261,7 +265,21 @@ def execute(args, root, archive):
     return 1 if failed else 0
 
 
+def validate_args(args):
+    if args.repetitions < 1 or args.rounds < 1:
+        raise ValueError("positive repetitions and rounds required")
+    if (
+        args.role == "protocol_performance"
+        and args.repetitions != FORMAL_REPETITIONS
+    ):
+        raise ValueError(
+            f"protocol_performance requires repetitions={FORMAL_REPETITIONS} "
+            f"({WARMUPS_PER_PROCESS} warmup + {FORMAL_REPETITIONS} formal samples)"
+        )
+
+
 def run(args):
+    validate_args(args)
     raw_dir = getattr(args, "raw_dir", None)
     with ExitStack() as stack:
         if raw_dir is None:
@@ -299,7 +317,12 @@ def main():
     parser.add_argument("--mu", default="20..=30")
     parser.add_argument("--r", default="2,4,8")
     parser.add_argument("--c", default="2,4")
-    parser.add_argument("--repetitions", type=int, default=3)
+    parser.add_argument(
+        "--repetitions",
+        type=int,
+        default=FORMAL_REPETITIONS,
+        help="formal repetitions per process after 1 warmup (must be 3 for protocol_performance)",
+    )
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--continue-on-failure", action="store_true")
     parser.add_argument(
@@ -309,8 +332,10 @@ def main():
         help="only protocol_performance updates result files",
     )
     args = parser.parse_args()
-    if args.repetitions < 1 or args.rounds < 1:
-        parser.error("positive repetitions and rounds required")
+    try:
+        validate_args(args)
+    except ValueError as error:
+        parser.error(str(error))
     try:
         return run(args)
     except KeyboardInterrupt:

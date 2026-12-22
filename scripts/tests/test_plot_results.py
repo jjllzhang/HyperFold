@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline plotting regressions: python3 -m unittest discover -s scripts -p 'test_plot_results.py'."""
+"""Offline plotting regressions: python3 -m unittest discover -s scripts/tests -p 'test_plot_results.py'."""
 
 import csv
 import hashlib
@@ -13,6 +13,10 @@ import unittest
 import matplotlib.image as mpimg
 import matplotlib.pyplot as plt
 import numpy as np
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
 import benchmark_pcs as bench
 import plot_results as plot
